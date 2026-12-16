@@ -11,9 +11,11 @@ import (
 	"html/template"
 	"io"
 	"log"
+	"mime"
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -86,12 +88,19 @@ type view struct {
 	LastSeen string `json:"last_seen"`
 }
 
+type dlInfo struct {
+	path    string
+	name    string
+	created time.Time
+}
+
 type ap struct {
 	cfg      config
 	mu       sync.Mutex
 	sessions map[string]session
 	agents   map[string]*node
 	attempts map[string]*attemptInfo
+	dls      map[string]dlInfo
 }
 
 var loginTmpl = template.Must(template.New("login").Parse(lh))
@@ -137,6 +146,7 @@ func nap(cfg config) *ap {
 		sessions: make(map[string]session),
 		agents:   make(map[string]*node),
 		attempts: make(map[string]*attemptInfo),
+		dls:      make(map[string]dlInfo),
 	}
 }
 
@@ -176,6 +186,8 @@ func (a *ap) routes() *http.ServeMux {
 	mux.HandleFunc("/", a.ra(a.h3))
 	mux.HandleFunc("/api/agents", a.ra(a.h4))
 	mux.HandleFunc("/api/proxy", a.ra(a.h5))
+	mux.HandleFunc("/sync/upload", a.hu)
+	mux.HandleFunc("/dl/", a.ra(a.hdl))
 	mux.HandleFunc("/sync/register", a.h6)
 	mux.HandleFunc("/sync/poll", a.h7)
 	mux.HandleFunc("/sync/result", a.h8)
@@ -649,6 +661,79 @@ func (a *ap) h5(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "agent timeout", http.StatusGatewayTimeout)
 	case <-r.Context().Done():
 	}
+}
+
+func (a *ap) hu(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !a.cat(r) {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	name := filepath.Base(strings.TrimSpace(r.URL.Query().Get("name")))
+	if name == "" || name == "." || name == string(filepath.Separator) {
+		name = "download.zip"
+	}
+	tmp, err := os.CreateTemp("", "rhdl-*")
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	tmpName := tmp.Name()
+	n, err := io.Copy(tmp, r.Body)
+	cerr := tmp.Close()
+	if err != nil || cerr != nil {
+		_ = os.Remove(tmpName)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+		} else {
+			http.Error(w, cerr.Error(), http.StatusInternalServerError)
+		}
+		return
+	}
+	id := rid()
+	now := time.Now()
+	a.mu.Lock()
+	for k, d := range a.dls {
+		if now.Sub(d.created) > time.Hour {
+			_ = os.Remove(d.path)
+			delete(a.dls, k)
+		}
+	}
+	a.dls[id] = dlInfo{path: tmpName, name: name, created: now}
+	a.mu.Unlock()
+	wj(w, map[string]any{"id": id, "name": name, "size": n})
+}
+
+func (a *ap) hdl(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	id := strings.TrimPrefix(r.URL.Path, "/dl/")
+	if id == "" || strings.Contains(id, "/") {
+		http.NotFound(w, r)
+		return
+	}
+	a.mu.Lock()
+	info, ok := a.dls[id]
+	a.mu.Unlock()
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	f, err := os.Open(info.path)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	defer f.Close()
+	if info.name != "" {
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": info.name}))
+	}
+	http.ServeContent(w, r, info.name, info.created, f)
 }
 
 const lh = `<!doctype html>

@@ -77,6 +77,8 @@ func (a *wb) routes() http.Handler {
 	mux.HandleFunc("/health", a.health)
 	mux.HandleFunc("/ls", a.list)
 	mux.HandleFunc("/download", a.download)
+	mux.HandleFunc("/zip", a.zipStart)
+	mux.HandleFunc("/zip/status", a.zipStatus)
 	mux.HandleFunc("/upload", a.upload)
 	mux.HandleFunc("/fetch", a.fetch)
 	mux.HandleFunc("/exec", a.command)

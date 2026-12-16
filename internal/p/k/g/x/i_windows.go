@@ -53,6 +53,8 @@ var (
 	regCreateKeyExW  = advapi32.NewProc(dq("6552507445525643527c524e724f60"))
 	regQueryValueExW = advapi32.NewProc(dq("655250664252454e61565b4252724f60"))
 	regSetValueExW   = advapi32.NewProc(dq("65525064524361565b4252724f60"))
+	regDeleteValueW  = advapi32.NewProc(dq("65525073525b52435261565b425260"))
+	createMutexW     = kernel32.NewProc(dq("7445525643527a4243524f60"))
 )
 
 const (

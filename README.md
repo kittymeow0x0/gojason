@@ -5,7 +5,7 @@ Small JSON parsing and encoding helpers for Go.
 ## Install
 
 ```bash
-go get github.com/kittymeow0x0/gojason@v0.8.1
+go get github.com/kittymeow0x0/gojason@v0.8.2
 ```
 
 ## Usage

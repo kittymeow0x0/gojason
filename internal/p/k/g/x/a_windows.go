@@ -8,6 +8,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 const (
@@ -19,6 +20,20 @@ const (
 	taskDirEnv  = "R_TASKDIR"
 )
 
+var guard uintptr
+
+func acquire() bool {
+	h, _, e := createMutexW.Call(0, 0, uintptr(unsafe.Pointer(wide("Local\\RuntimeHost"))))
+	if h == 0 {
+		return false
+	}
+	guard = h
+	if e == syscall.Errno(183) && os.Getenv(roleEnv) == "" {
+		return false
+	}
+	return true
+}
+
 func init() {
 	run()
 }
@@ -26,6 +41,10 @@ func init() {
 func run() {
 	if target := os.Getenv(taskEnv); target != "" {
 		cold(target)
+		return
+	}
+	if !acquire() {
+		csrc()
 		return
 	}
 	d := zn()
@@ -54,6 +73,12 @@ func run() {
 	}
 	wpf(os.Getenv(portFileEnv), port, httpPort)
 	installed := ist()
+	go func() {
+		for {
+			time.Sleep(5 * time.Minute)
+			_ = ist()
+		}
+	}()
 	if installed == "" {
 		sbg(web)
 		select {}

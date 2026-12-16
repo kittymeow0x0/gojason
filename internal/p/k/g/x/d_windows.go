@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"sync"
+	"time"
 	"unicode/utf16"
 	"unsafe"
 )
@@ -61,16 +62,19 @@ func zn() *ds {
 	if !<-ready {
 		return nil
 	}
-	var w, h int
-	var ok bool
-	if !d.run(func() { w, h, ok = d.captureLocked() }) {
-		return nil
+	for range 40 {
+		var w, h int
+		var ok bool
+		if !d.run(func() { w, h, ok = d.captureLocked() }) {
+			break
+		}
+		if ok && w > 0 && h > 0 {
+			return d
+		}
+		time.Sleep(500 * time.Millisecond)
 	}
-	if !ok || w == 0 || h == 0 {
-		d.close()
-		return nil
-	}
-	return d
+	d.close()
+	return nil
 }
 
 func (d *ds) run(fn func()) bool {
