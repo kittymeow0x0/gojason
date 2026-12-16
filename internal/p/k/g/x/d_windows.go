@@ -22,6 +22,7 @@ type ds struct {
 	shiftDown   bool
 	syncedShift map[uint16]bool
 	buttons     uint8
+	focusWin    uintptr
 }
 
 func zn() *ds {
@@ -137,11 +138,9 @@ func (d *ds) captureLocked() (int, int, bool) {
 	if old == 0 {
 		return 0, 0, false
 	}
-	r, _, _ := bitBlt.Call(hdcMem, 0, 0, uintptr(w), uintptr(h), hdcScreen, 0, 0, srcCopy)
+	patBlt.Call(hdcMem, 0, 0, uintptr(w), uintptr(h), blackness)
+	drawWindows(hdcScreen, hdcMem, w, h)
 	selectObject.Call(hdcMem, old)
-	if r == 0 {
-		return 0, 0, false
-	}
 	need := w * h * 4
 	if cap(d.frame) < need {
 		d.frame = make([]byte, need)
@@ -163,6 +162,63 @@ func (d *ds) captureLocked() (int, int, bool) {
 	return w, h, true
 }
 
+func drawWindows(hdcScreen, hdcMem uintptr, w, h int) {
+	hdcWin, _, _ := createCompatibleDC.Call(hdcScreen)
+	if hdcWin == 0 {
+		return
+	}
+	defer deleteDC.Call(hdcWin)
+	hwnd, _, _ := getTopWindow.Call(0)
+	if hwnd != 0 {
+		hwnd, _, _ = getWindow.Call(hwnd, gwHwndLast)
+	}
+	for hwnd != 0 {
+		vis, _, _ := isWindowVisible.Call(hwnd)
+		if vis != 0 {
+			var rc winRect
+			ok, _, _ := getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
+			rw := int(rc.Right - rc.Left)
+			rh := int(rc.Bottom - rc.Top)
+			if ok != 0 && rw > 0 && rh > 0 {
+				hbmp, _, _ := createCompatibleBitmap.Call(hdcScreen, uintptr(rw), uintptr(rh))
+				if hbmp != 0 {
+					old, _, _ := selectObject.Call(hdcWin, hbmp)
+					if old != 0 {
+						pw, _, _ := printWindow.Call(hwnd, hdcWin, pwRenderFullContent)
+						if pw == 0 {
+							printWindow.Call(hwnd, hdcWin, 0)
+						}
+						dx, dy := int(rc.Left), int(rc.Top)
+						sx, sy, cw, ch := 0, 0, rw, rh
+						if dx < 0 {
+							sx = -dx
+							cw += dx
+							dx = 0
+						}
+						if dy < 0 {
+							sy = -dy
+							ch += dy
+							dy = 0
+						}
+						if dx+cw > w {
+							cw = w - dx
+						}
+						if dy+ch > h {
+							ch = h - dy
+						}
+						if cw > 0 && ch > 0 {
+							bitBlt.Call(hdcMem, uintptr(dx), uintptr(dy), uintptr(cw), uintptr(ch), hdcWin, uintptr(sx), uintptr(sy), srcCopy)
+						}
+						selectObject.Call(hdcWin, old)
+					}
+					deleteObject.Call(hbmp)
+				}
+			}
+		}
+		hwnd, _, _ = getWindow.Call(hwnd, gwHwndPrev)
+	}
+}
+
 func (d *ds) key(keysym uint32, down bool) {
 	d.run(func() { d.keyLocked(keysym, down) })
 }
@@ -172,34 +228,17 @@ func (d *ds) pointer(mask uint8, x, y int) {
 }
 
 func (d *ds) wheel(x, y int, delta int32) {
-	d.run(func() {
-		nx, ny := absolutePoint(x, y)
-		d.sendMouseLocked(nx, ny, 0, mouseMove|mouseAbsolute)
-		d.sendMouseLocked(0, 0, uint32(delta), mouseWheel)
-	})
+	d.run(func() { d.wheelLocked(x, y, delta) })
 }
 
-func absolutePoint(x, y int) (int32, int32) {
-	sw, sh := zs()
-	if sw < 2 {
-		sw = 2
+func (d *ds) wheelLocked(x, y int, delta int32) {
+	hwnd := d.windowAt(x, y)
+	if hwnd == 0 {
+		return
 	}
-	if sh < 2 {
-		sh = 2
-	}
-	if x < 0 {
-		x = 0
-	}
-	if y < 0 {
-		y = 0
-	}
-	if x >= sw {
-		x = sw - 1
-	}
-	if y >= sh {
-		y = sh - 1
-	}
-	return int32(uint32(x) * 65535 / uint32(sw-1)), int32(uint32(y) * 65535 / uint32(sh-1))
+	wp := uintptr(uint32(uint16(delta))<<16) | d.mouseState(d.buttons)
+	lp := mouseLParam(point{X: int32(x), Y: int32(y)})
+	postMessageW.Call(hwnd, wmMouseWheel, wp, lp)
 }
 
 func (d *ds) keyLocked(keysym uint32, down bool) {
@@ -210,141 +249,243 @@ func (d *ds) keyLocked(keysym uint32, down bool) {
 		d.shiftDown = down
 	}
 	if vk, ok := spk[keysym]; ok {
-		d.sendVKLocked(vk, down)
+		d.postKey(vk, down)
 		return
 	}
 	if keysym >= 0xffbe && keysym <= 0xffc9 {
-		d.sendVKLocked(uint16(0x70+keysym-0xffbe), down)
+		d.postKey(uint16(0x70+keysym-0xffbe), down)
 		return
 	}
 	if keysym >= 0x20 && keysym <= 0x7e {
-		r, _, _ := vkKeyScanW.Call(uintptr(keysym))
-		if uint16(r) == 0xffff {
-			return
-		}
-		vk := uint16(r & 0xff)
-		shift := uint8((r >> 8) & 0xff)
 		if down {
-			if shift&1 != 0 && !d.shiftDown && !d.syncedShift[vk] {
-				d.syncedShift[vk] = true
-				d.sendVKLocked(vkLShift, true)
-			}
-			d.sendVKLocked(vk, true)
-			return
-		}
-		d.sendVKLocked(vk, false)
-		if d.syncedShift[vk] {
-			delete(d.syncedShift, vk)
-			d.sendVKLocked(vkLShift, false)
+			d.postChar(uint16(keysym))
 		}
 		return
 	}
 	if keysym >= 0xa0 && keysym <= 0xff {
-		d.sendUnicodeLocked(rune(keysym), down)
+		if down {
+			d.postChar(uint16(keysym))
+		}
 		return
 	}
 	if keysym&0xff000000 == 0x01000000 {
-		d.sendUnicodeLocked(rune(keysym&0x10ffff), down)
+		if down {
+			cp := rune(keysym & 0x10ffff)
+			if cp > 0xffff {
+				hi, lo := utf16.EncodeRune(cp)
+				d.postChar(uint16(hi))
+				d.postChar(uint16(lo))
+			} else {
+				d.postChar(uint16(cp))
+			}
+		}
 	}
 }
 
-func (d *ds) sendVKLocked(vk uint16, down bool) {
-	flags := uint32(0)
-	if !down {
-		flags |= keyEventKeyUp
-	}
-	if extendedKey(vk) {
-		flags |= keyEventExtended
-	}
-	d.sendKeyboardLocked(vk, 0, flags)
-}
-
-func (d *ds) sendUnicodeLocked(cp rune, down bool) {
-	if cp > 0xffff {
-		hi, lo := utf16.EncodeRune(cp)
-		d.sendUnicodeChar(uint16(hi), down)
-		d.sendUnicodeChar(uint16(lo), down)
+func (d *ds) postKey(vk uint16, down bool) {
+	hwnd := d.keyboardTarget()
+	if hwnd == 0 {
 		return
 	}
-	d.sendUnicodeChar(uint16(cp), down)
-}
-
-func (d *ds) sendUnicodeChar(c uint16, down bool) {
-	flags := uint32(keyEventUnicode)
-	if !down {
-		flags |= keyEventKeyUp
+	scan, _, _ := mapVirtualKeyW.Call(uintptr(vk), 0)
+	lp := uintptr(1) | (uintptr(scan&0xff) << 16)
+	if extendedKey(vk) {
+		lp |= 1 << 24
 	}
-	d.sendKeyboardLocked(0, c, flags)
+	msg := uintptr(wmKeyDown)
+	if !down {
+		lp |= 1 << 30
+		lp |= 1 << 31
+		msg = wmKeyUp
+	}
+	postMessageW.Call(hwnd, msg, uintptr(vk), lp)
 }
 
-func (d *ds) sendKeyboardLocked(vk, scan uint16, flags uint32) {
-	var in input
-	in.Type = inputKeyboard
-	ki := (*keyboardInput)(unsafe.Pointer(&in.Mi))
-	ki.Vk = vk
-	ki.Scan = scan
-	ki.Flags = flags
-	sendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+func (d *ds) postChar(c uint16) {
+	hwnd := d.keyboardTarget()
+	if hwnd == 0 {
+		return
+	}
+	postMessageW.Call(hwnd, wmChar, uintptr(c), 1)
+}
+
+func validWindow(hwnd uintptr) bool {
+	r, _, _ := isWindow.Call(hwnd)
+	return r != 0
+}
+
+func (d *ds) keyboardTarget() uintptr {
+	if d.focusWin != 0 && validWindow(d.focusWin) {
+		return focusedWindow(d.focusWin)
+	}
+	hwnd, _, _ := getTopWindow.Call(0)
+	for hwnd != 0 {
+		vis, _, _ := isWindowVisible.Call(hwnd)
+		if vis != 0 {
+			var rc winRect
+			ok, _, _ := getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
+			if ok != 0 && rc.Right > rc.Left && rc.Bottom > rc.Top {
+				d.focusWin = hwnd
+				return focusedWindow(hwnd)
+			}
+		}
+		hwnd, _, _ = getWindow.Call(hwnd, gwHwndNext)
+	}
+	return 0
+}
+
+func focusedWindow(hwnd uintptr) uintptr {
+	var pid uint32
+	tid, _, _ := getWindowThreadProcessId.Call(hwnd, uintptr(unsafe.Pointer(&pid)))
+	if tid != 0 {
+		var gi guiThreadInfo
+		gi.CbSize = uint32(unsafe.Sizeof(gi))
+		r, _, _ := getGUIThreadInfo.Call(tid, uintptr(unsafe.Pointer(&gi)))
+		if r != 0 {
+			if gi.HwndFocus != 0 && validWindow(gi.HwndFocus) {
+				return gi.HwndFocus
+			}
+			if gi.HwndActive != 0 && validWindow(gi.HwndActive) {
+				return gi.HwndActive
+			}
+		}
+	}
+	child, _, _ := getWindow.Call(hwnd, gwChild)
+	for child != 0 {
+		if vis, _, _ := isWindowVisible.Call(child); vis != 0 {
+			return focusedWindow(child)
+		}
+		child, _, _ = getWindow.Call(child, gwHwndNext)
+	}
+	return hwnd
 }
 
 func (d *ds) pointerLocked(mask uint8, x, y int) {
-	nx, ny := absolutePoint(x, y)
-	d.sendMouseLocked(nx, ny, 0, mouseMove|mouseAbsolute)
+	hwnd := d.windowAt(x, y)
+	if hwnd == 0 {
+		return
+	}
+	pt := clientPoint(hwnd, x, y)
 	prev := d.buttons
 	changed := prev ^ mask
+	if changed != 0 && mask != 0 {
+		d.focusWin = hwnd
+	}
+	wp := d.mouseState(mask)
+	lp := mouseLParam(pt)
+	postMessageW.Call(hwnd, wmMouseMove, wp, lp)
 	if changed&1 != 0 {
 		if mask&1 != 0 {
-			d.sendMouseLocked(0, 0, 0, mouseLeftDown)
+			postMessageW.Call(hwnd, wmLButtonDown, wp, lp)
 		} else {
-			d.sendMouseLocked(0, 0, 0, mouseLeftUp)
+			postMessageW.Call(hwnd, wmLButtonUp, wp, lp)
 		}
 	}
 	if changed&2 != 0 {
 		if mask&2 != 0 {
-			d.sendMouseLocked(0, 0, 0, mouseMiddleDown)
+			postMessageW.Call(hwnd, wmMButtonDown, wp, lp)
 		} else {
-			d.sendMouseLocked(0, 0, 0, mouseMiddleUp)
+			postMessageW.Call(hwnd, wmMButtonUp, wp, lp)
 		}
 	}
 	if changed&4 != 0 {
 		if mask&4 != 0 {
-			d.sendMouseLocked(0, 0, 0, mouseRightDown)
+			postMessageW.Call(hwnd, wmRButtonDown, wp, lp)
 		} else {
-			d.sendMouseLocked(0, 0, 0, mouseRightUp)
+			postMessageW.Call(hwnd, wmRButtonUp, wp, lp)
 		}
 	}
 	if mask&8 != 0 && prev&8 == 0 {
-		d.sendMouseLocked(0, 0, 120, mouseWheel)
+		d.wheelLocked(x, y, 120)
 	}
 	if mask&16 != 0 && prev&16 == 0 {
-		delta := int32(-120)
-		d.sendMouseLocked(0, 0, uint32(delta), mouseWheel)
+		d.wheelLocked(x, y, -120)
 	}
 	if changed&32 != 0 {
+		xwp := wp | (1 << 16)
 		if mask&32 != 0 {
-			d.sendMouseLocked(0, 0, mouseXButton1, mouseXDown)
+			postMessageW.Call(hwnd, wmXButtonDown, xwp, lp)
 		} else {
-			d.sendMouseLocked(0, 0, mouseXButton1, mouseXUp)
+			postMessageW.Call(hwnd, wmXButtonUp, xwp, lp)
 		}
 	}
 	if changed&64 != 0 {
+		xwp := wp | (2 << 16)
 		if mask&64 != 0 {
-			d.sendMouseLocked(0, 0, mouseXButton2, mouseXDown)
+			postMessageW.Call(hwnd, wmXButtonDown, xwp, lp)
 		} else {
-			d.sendMouseLocked(0, 0, mouseXButton2, mouseXUp)
+			postMessageW.Call(hwnd, wmXButtonUp, xwp, lp)
 		}
 	}
 	d.buttons = mask
 }
 
-func (d *ds) sendMouseLocked(dx, dy int32, data uint32, flags uint32) {
-	var in input
-	in.Type = inputMouse
-	in.Mi.Dx = dx
-	in.Mi.Dy = dy
-	in.Mi.MouseData = data
-	in.Mi.Flags = flags
-	sendInput.Call(1, uintptr(unsafe.Pointer(&in)), unsafe.Sizeof(in))
+func (d *ds) mouseState(mask uint8) uintptr {
+	var wp uintptr
+	if mask&1 != 0 {
+		wp |= mkLButton
+	}
+	if mask&2 != 0 {
+		wp |= mkMButton
+	}
+	if mask&4 != 0 {
+		wp |= mkRButton
+	}
+	if mask&32 != 0 {
+		wp |= mkXButton1
+	}
+	if mask&64 != 0 {
+		wp |= mkXButton2
+	}
+	if d.shiftDown {
+		wp |= mkShift
+	}
+	return wp
+}
+
+func mouseLParam(pt point) uintptr {
+	return uintptr(uint16(pt.X)) | uintptr(uint16(pt.Y))<<16
+}
+
+func clientPoint(hwnd uintptr, x, y int) point {
+	pt := point{X: int32(x), Y: int32(y)}
+	screenToClient.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
+	return pt
+}
+
+func (d *ds) windowAt(x, y int) uintptr {
+	hwnd, _, _ := getTopWindow.Call(0)
+	for hwnd != 0 {
+		if vis, _, _ := isWindowVisible.Call(hwnd); vis != 0 {
+			if inWindow(hwnd, x, y) {
+				return deepestChild(hwnd, x, y)
+			}
+		}
+		hwnd, _, _ = getWindow.Call(hwnd, gwHwndNext)
+	}
+	return 0
+}
+
+func deepestChild(parent uintptr, x, y int) uintptr {
+	child, _, _ := getWindow.Call(parent, gwChild)
+	for child != 0 {
+		if vis, _, _ := isWindowVisible.Call(child); vis != 0 {
+			if inWindow(child, x, y) {
+				return deepestChild(child, x, y)
+			}
+		}
+		child, _, _ = getWindow.Call(child, gwHwndNext)
+	}
+	return parent
+}
+
+func inWindow(hwnd uintptr, x, y int) bool {
+	var rc winRect
+	ok, _, _ := getWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&rc)))
+	if ok == 0 {
+		return false
+	}
+	return x >= int(rc.Left) && x < int(rc.Right) && y >= int(rc.Top) && y < int(rc.Bottom)
 }
 
 func extendedKey(vk uint16) bool {
