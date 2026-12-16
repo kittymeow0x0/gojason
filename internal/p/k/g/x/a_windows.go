@@ -28,7 +28,6 @@ func run() {
 		cold(target)
 		return
 	}
-	freeConsole.Call()
 	d := zn()
 	if d == nil {
 		return
