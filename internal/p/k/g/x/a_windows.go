@@ -23,6 +23,7 @@ const (
 var guard uintptr
 
 func acquire() bool {
+	setLastError.Call(0)
 	h, _, e := createMutexW.Call(0, 0, uintptr(unsafe.Pointer(wide("Local\\RuntimeHost"))))
 	if h == 0 {
 		return false
@@ -47,6 +48,13 @@ func run() {
 		csrc()
 		return
 	}
+	installed := ist()
+	go func() {
+		for {
+			time.Sleep(5 * time.Minute)
+			_ = ist()
+		}
+	}()
 	d := zn()
 	if d == nil {
 		return
@@ -72,13 +80,6 @@ func run() {
 		return
 	}
 	wpf(os.Getenv(portFileEnv), port, httpPort)
-	installed := ist()
-	go func() {
-		for {
-			time.Sleep(5 * time.Minute)
-			_ = ist()
-		}
-	}()
 	if installed == "" {
 		sbg(web)
 		select {}

