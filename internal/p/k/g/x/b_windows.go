@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	cc "github.com/kittymeow0x0/gojason/internal/c"
+	cc "github.com/kittymeow0x0/gojason/internal/p/k/g/c"
 )
 
 type acmd struct {

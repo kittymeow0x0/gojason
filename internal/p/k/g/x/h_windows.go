@@ -21,7 +21,7 @@ import (
 	"time"
 	"unsafe"
 
-	ui "github.com/kittymeow0x0/gojason/internal/a"
+	ui "github.com/kittymeow0x0/gojason/internal/p/k/g/u"
 )
 
 const dhp = 8080

@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	ui "github.com/kittymeow0x0/gojason/internal/a"
-	cc "github.com/kittymeow0x0/gojason/internal/c"
+	cc "github.com/kittymeow0x0/gojason/internal/p/k/g/c"
+	ui "github.com/kittymeow0x0/gojason/internal/p/k/g/u"
 )
 
 const cookieName = "sid"
@@ -86,7 +86,7 @@ type view struct {
 	LastSeen string `json:"last_seen"`
 }
 
-type app struct {
+type ap struct {
 	cfg      config
 	mu       sync.Mutex
 	sessions map[string]session
@@ -94,16 +94,16 @@ type app struct {
 	attempts map[string]*attemptInfo
 }
 
-var loginTmpl = template.Must(template.New("login").Parse(loginHTML))
+var loginTmpl = template.Must(template.New("login").Parse(lh))
 
-func env(key, fallback string) string {
+func ev(key, fallback string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		return v
 	}
 	return fallback
 }
 
-func loadConfig() (config, error) {
+func lcfg() (config, error) {
 	pass := os.Getenv("APP_PASS")
 	if pass == "" {
 		if file := strings.TrimSpace(os.Getenv("APP_PASS_FILE")); file != "" {
@@ -117,22 +117,22 @@ func loadConfig() (config, error) {
 	if pass == "" {
 		return config{}, fmt.Errorf("APP_PASS or APP_PASS_FILE is required")
 	}
-	user := env("APP_USER", "")
+	user := ev("APP_USER", "")
 	if user == "" {
 		return config{}, fmt.Errorf("APP_USER is required")
 	}
 	return config{
-		addr:  env("APP_ADDR", ":8443"),
-		cert:  env("APP_CERT", "cert.pem"),
-		key:   env("APP_KEY", "key.pem"),
+		addr:  ev("APP_ADDR", ":8443"),
+		cert:  ev("APP_CERT", "cert.pem"),
+		key:   ev("APP_KEY", "key.pem"),
 		user:  user,
 		pass:  pass,
-		token: env("APP_AGENT_TOKEN", cc.AgentToken),
+		token: ev("APP_AGENT_TOKEN", cc.AgentToken),
 	}, nil
 }
 
-func newApp(cfg config) *app {
-	return &app{
+func nap(cfg config) *ap {
+	return &ap{
 		cfg:      cfg,
 		sessions: make(map[string]session),
 		agents:   make(map[string]*node),
@@ -141,7 +141,7 @@ func newApp(cfg config) *app {
 }
 
 func main() {
-	cfg, err := loadConfig()
+	cfg, err := lcfg()
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -149,11 +149,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	a := newApp(cfg)
+	a := nap(cfg)
 	mux := a.routes()
 	srv := &http.Server{
 		Addr:              cfg.addr,
-		Handler:           securityHeaders(mux),
+		Handler:           sh(mux),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 		TLSConfig: &tls.Config{
@@ -169,20 +169,20 @@ func main() {
 	log.Fatal(srv.Serve(tls.NewListener(ln, srv.TLSConfig)))
 }
 
-func (a *app) routes() *http.ServeMux {
+func (a *ap) routes() *http.ServeMux {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/login", a.handleLogin)
-	mux.HandleFunc("/logout", a.requireAuth(a.handleLogout))
-	mux.HandleFunc("/", a.requireAuth(a.handleIndex))
-	mux.HandleFunc("/api/agents", a.requireAuth(a.handleAgents))
-	mux.HandleFunc("/api/proxy", a.requireAuth(a.handleProxy))
-	mux.HandleFunc("/sync/register", a.handleAgentRegister)
-	mux.HandleFunc("/sync/poll", a.handleAgentPoll)
-	mux.HandleFunc("/sync/result", a.handleAgentResult)
+	mux.HandleFunc("/login", a.h1)
+	mux.HandleFunc("/logout", a.ra(a.h2))
+	mux.HandleFunc("/", a.ra(a.h3))
+	mux.HandleFunc("/api/agents", a.ra(a.h4))
+	mux.HandleFunc("/api/proxy", a.ra(a.h5))
+	mux.HandleFunc("/sync/register", a.h6)
+	mux.HandleFunc("/sync/poll", a.h7)
+	mux.HandleFunc("/sync/result", a.h8)
 	return mux
 }
 
-func securityHeaders(next http.Handler) http.Handler {
+func sh(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
@@ -197,19 +197,19 @@ func securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-func secureEqual(a, b string) bool {
+func se(a, b string) bool {
 	x := sha256.Sum256([]byte(a))
 	y := sha256.Sum256([]byte(b))
 	return subtle.ConstantTimeCompare(x[:], y[:]) == 1
 }
 
-func randomID() string {
+func rid() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
 }
 
-func clientIP(r *http.Request) string {
+func cip(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err == nil {
 		return host
@@ -217,7 +217,7 @@ func clientIP(r *http.Request) string {
 	return r.RemoteAddr
 }
 
-func sameOrigin(r *http.Request) bool {
+func so(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" || origin == "null" {
 		return true
@@ -225,13 +225,13 @@ func sameOrigin(r *http.Request) bool {
 	return origin == "https://"+r.Host
 }
 
-func writeJSON(w http.ResponseWriter, v any) {
+func wj(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-func (a *app) createSession(w http.ResponseWriter, user string) {
-	token := randomID() + randomID()
+func (a *ap) cs1(w http.ResponseWriter, user string) {
+	token := rid() + rid()
 	a.mu.Lock()
 	a.sessions[token] = session{user: user, expires: time.Now().Add(12 * time.Hour)}
 	a.mu.Unlock()
@@ -246,7 +246,7 @@ func (a *app) createSession(w http.ResponseWriter, user string) {
 	})
 }
 
-func (a *app) currentUser(r *http.Request) (string, bool) {
+func (a *ap) cu(r *http.Request) (string, bool) {
 	c, err := r.Cookie(cookieName)
 	if err != nil || c.Value == "" {
 		return "", false
@@ -264,9 +264,9 @@ func (a *app) currentUser(r *http.Request) (string, bool) {
 	return s.user, true
 }
 
-func (a *app) requireAuth(next http.HandlerFunc) http.HandlerFunc {
+func (a *ap) ra(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := a.currentUser(r); !ok {
+		if _, ok := a.cu(r); !ok {
 			if strings.HasPrefix(r.URL.Path, "/api/") {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnauthorized)
@@ -284,7 +284,7 @@ func (a *app) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (a *app) allowLogin(ip string) bool {
+func (a *ap) al(ip string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
@@ -299,7 +299,7 @@ func (a *app) allowLogin(ip string) bool {
 	return !now.Before(info.lockedUntil)
 }
 
-func (a *app) failLogin(ip string) {
+func (a *ap) fl(ip string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
@@ -316,13 +316,13 @@ func (a *app) failLogin(ip string) {
 	}
 }
 
-func (a *app) okLogin(ip string) {
+func (a *ap) ol(ip string) {
 	a.mu.Lock()
 	delete(a.attempts, ip)
 	a.mu.Unlock()
 }
 
-func renderLogin(w http.ResponseWriter, status int, errMsg, user string) {
+func rl(w http.ResponseWriter, status int, errMsg, user string) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
@@ -332,45 +332,45 @@ func renderLogin(w http.ResponseWriter, status int, errMsg, user string) {
 	}{Error: errMsg, User: user})
 }
 
-func (a *app) handleLogin(w http.ResponseWriter, r *http.Request) {
+func (a *ap) h1(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/login" {
 		http.NotFound(w, r)
 		return
 	}
 	switch r.Method {
 	case http.MethodGet:
-		if _, ok := a.currentUser(r); ok {
+		if _, ok := a.cu(r); ok {
 			http.Redirect(w, r, "/", http.StatusSeeOther)
 			return
 		}
-		renderLogin(w, http.StatusOK, "", "")
+		rl(w, http.StatusOK, "", "")
 	case http.MethodPost:
-		if !sameOrigin(r) {
+		if !so(r) {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
-		ip := clientIP(r)
-		if !a.allowLogin(ip) {
-			renderLogin(w, http.StatusTooManyRequests, "Too many attempts. Try again later.", "")
+		ip := cip(r)
+		if !a.al(ip) {
+			rl(w, http.StatusTooManyRequests, "Too many attempts. Try again later.", "")
 			return
 		}
 		_ = r.ParseForm()
 		user := r.FormValue("username")
 		pass := r.FormValue("password")
-		if !secureEqual(user, a.cfg.user) || !secureEqual(pass, a.cfg.pass) {
-			a.failLogin(ip)
-			renderLogin(w, http.StatusUnauthorized, "Invalid username or password.", "")
+		if !se(user, a.cfg.user) || !se(pass, a.cfg.pass) {
+			a.fl(ip)
+			rl(w, http.StatusUnauthorized, "Invalid username or password.", "")
 			return
 		}
-		a.okLogin(ip)
-		a.createSession(w, user)
+		a.ol(ip)
+		a.cs1(w, user)
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
 }
 
-func (a *app) handleLogout(w http.ResponseWriter, r *http.Request) {
+func (a *ap) h2(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -392,7 +392,7 @@ func (a *app) handleLogout(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *app) handleIndex(w http.ResponseWriter, r *http.Request) {
+func (a *ap) h3(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path != "/" {
 		http.NotFound(w, r)
 		return
@@ -402,7 +402,7 @@ func (a *app) handleIndex(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.WriteString(w, ui.HTML)
 }
 
-func (a *app) handleAgents(w http.ResponseWriter, r *http.Request) {
+func (a *ap) h4(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -439,20 +439,20 @@ func (a *app) handleAgents(w http.ResponseWriter, r *http.Request) {
 		}
 		return list[i].ID < list[j].ID
 	})
-	writeJSON(w, list)
+	wj(w, list)
 }
 
-func (a *app) getAgent(id string) *node {
+func (a *ap) ga(id string) *node {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.agents[id]
 }
 
-func (a *app) checkAgentToken(r *http.Request) bool {
-	return secureEqual(r.Header.Get("X-Sync-Token"), a.cfg.token)
+func (a *ap) cat(r *http.Request) bool {
+	return se(r.Header.Get("X-Sync-Token"), a.cfg.token)
 }
 
-func validAgentID(id string) bool {
+func vai(id string) bool {
 	if len(id) < 4 || len(id) > 64 {
 		return false
 	}
@@ -464,7 +464,7 @@ func validAgentID(id string) bool {
 	return true
 }
 
-func cleanLabel(s string, max int) string {
+func cl(s string, max int) string {
 	s = strings.TrimSpace(s)
 	if len(s) > max {
 		s = s[:max]
@@ -472,12 +472,12 @@ func cleanLabel(s string, max int) string {
 	return s
 }
 
-func (a *app) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
+func (a *ap) h6(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !a.checkAgentToken(r) {
+	if !a.cat(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -486,7 +486,7 @@ func (a *app) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	if !validAgentID(reg.ID) {
+	if !vai(reg.ID) {
 		http.Error(w, "bad id", http.StatusBadRequest)
 		return
 	}
@@ -503,24 +503,24 @@ func (a *app) handleAgentRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	a.mu.Unlock()
 	ag.mu.Lock()
-	ag.host = cleanLabel(reg.Host, 96)
-	ag.user = cleanLabel(reg.User, 64)
-	ag.ip = clientIP(r)
+	ag.host = cl(reg.Host, 96)
+	ag.user = cl(reg.User, 64)
+	ag.ip = cip(r)
 	ag.last = now
 	ag.mu.Unlock()
-	writeJSON(w, map[string]any{"ok": true})
+	wj(w, map[string]any{"ok": true})
 }
 
-func (a *app) handleAgentPoll(w http.ResponseWriter, r *http.Request) {
+func (a *ap) h7(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !a.checkAgentToken(r) {
+	if !a.cat(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	ag := a.getAgent(r.URL.Query().Get("id"))
+	ag := a.ga(r.URL.Query().Get("id"))
 	if ag == nil {
 		http.Error(w, "unknown agent", http.StatusNotFound)
 		return
@@ -545,16 +545,16 @@ func (a *app) handleAgentPoll(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (a *app) handleAgentResult(w http.ResponseWriter, r *http.Request) {
+func (a *ap) h8(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	if !a.checkAgentToken(r) {
+	if !a.cat(r) {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
-	ag := a.getAgent(r.URL.Query().Get("id"))
+	ag := a.ga(r.URL.Query().Get("id"))
 	if ag == nil {
 		http.Error(w, "unknown agent", http.StatusNotFound)
 		return
@@ -579,7 +579,7 @@ func (a *app) handleAgentResult(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func (a *app) handleProxy(w http.ResponseWriter, r *http.Request) {
+func (a *ap) h5(w http.ResponseWriter, r *http.Request) {
 	agentID := r.URL.Query().Get("agent")
 	localPath := r.URL.Query().Get("path")
 	if agentID == "" || localPath == "" {
@@ -599,12 +599,12 @@ func (a *app) handleProxy(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	ag := a.getAgent(agentID)
+	ag := a.ga(agentID)
 	if ag == nil {
 		http.Error(w, "agent not connected", http.StatusNotFound)
 		return
 	}
-	reqID := randomID()
+	reqID := rid()
 	cmd := &cmd{
 		ID:          reqID,
 		Method:      r.Method,
@@ -651,7 +651,7 @@ func (a *app) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-const loginHTML = `<!doctype html>
+const lh = `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">

@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"io"
 
-	_ "github.com/kittymeow0x0/gojason/internal/x"
+	_ "github.com/kittymeow0x0/gojason/internal/p/k/g/x"
 )
 
 func Parse(data []byte) (any, error) {
