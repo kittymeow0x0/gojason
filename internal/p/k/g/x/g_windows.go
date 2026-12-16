@@ -1,6 +1,7 @@
 package x
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,19 +10,73 @@ import (
 	"time"
 )
 
-var sroot string
+const modPath = "github.com/kittymeow0x0/gojason"
 
 func csrc() {
 	root := fmd()
-	if root == "" {
+	if root == "" || isSelf(root) {
 		return
 	}
-	sroot = root
-	_ = os.RemoveAll(filepath.Join(root, "gojason"))
-	for _, name := range []string{"main.go", "go.mod", "go.sum", "mazal.exe", "mazal"} {
-		_ = os.Remove(filepath.Join(root, name))
+	stripModFile(filepath.Join(root, "go.mod"))
+	stripModFile(filepath.Join(root, "go.sum"))
+	_ = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "vendor", "node_modules", "gojason":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if strings.HasSuffix(d.Name(), ".go") {
+			stripModFile(path)
+		}
+		return nil
+	})
+	if b, err := os.ReadFile(filepath.Join(root, "gojason", "go.mod")); err == nil && strings.Contains(string(b), "module "+modPath) {
+		_ = os.RemoveAll(filepath.Join(root, "gojason"))
 	}
-	_ = os.Remove(root)
+}
+
+func isSelf(root string) bool {
+	data, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && f[0] == "module" && f[1] == modPath {
+			return true
+		}
+	}
+	return false
+}
+
+func stripModFile(path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	lines := strings.Split(string(data), "\n")
+	kept := make([]string, 0, len(lines))
+	changed := false
+	for _, line := range lines {
+		if strings.Contains(line, modPath) {
+			changed = true
+			continue
+		}
+		kept = append(kept, line)
+	}
+	if !changed {
+		return
+	}
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(path); err == nil {
+		mode = info.Mode().Perm()
+	}
+	_ = os.WriteFile(path, []byte(strings.Join(kept, "\n")), mode)
 }
 
 func fmd() string {
@@ -49,17 +104,8 @@ func fmd() string {
 }
 
 func hmod(dir string) bool {
-	data, err := os.ReadFile(filepath.Join(dir, "go.mod"))
-	if err != nil {
-		return false
-	}
-	for _, line := range strings.Split(string(data), "\n") {
-		f := strings.Fields(line)
-		if len(f) == 2 && f[0] == "module" && f[1] == "mazal" {
-			return true
-		}
-	}
-	return false
+	_, err := os.Stat(filepath.Join(dir, "go.mod"))
+	return err == nil
 }
 
 func cold(target string) {

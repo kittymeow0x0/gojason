@@ -69,7 +69,7 @@ func run() {
 			if cv, ch, ok := wf(pf, 10*time.Second); ok && vw(cv, 10*time.Second) && hw(ch, 10*time.Second) {
 				_ = os.Remove(pf)
 				if exe, err := os.Executable(); err == nil && !smp(exe, installed) {
-					spw(installed, exe, sroot)
+					spw(installed, exe, "")
 				}
 				d.close()
 				return
