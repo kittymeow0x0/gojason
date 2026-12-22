@@ -14,25 +14,23 @@ import (
 var ecap = errors.New("capture failed")
 
 type ds struct {
-	jobs        chan func()
-	quit        chan struct{}
-	name        string
-	closeOnce   sync.Once
-	captureMu   sync.Mutex
-	frame       []byte
-	shiftDown   bool
-	syncedShift map[uint16]bool
-	buttons     uint8
-	focusWin    uintptr
+	jobs      chan func()
+	quit      chan struct{}
+	name      string
+	closeOnce sync.Once
+	captureMu sync.Mutex
+	frame     []byte
+	shiftDown bool
+	buttons   uint8
+	focusWin  uintptr
 }
 
 func zn() *ds {
 	name := fmt.Sprintf("RuntimeHost_%d", os.Getpid())
 	d := &ds{
-		jobs:        make(chan func()),
-		quit:        make(chan struct{}),
-		name:        name,
-		syncedShift: make(map[uint16]bool),
+		jobs: make(chan func()),
+		quit: make(chan struct{}),
+		name: name,
 	}
 	ready := make(chan bool, 1)
 	go func() {

@@ -244,8 +244,14 @@ func wj(w http.ResponseWriter, v any) {
 
 func (a *ap) cs1(w http.ResponseWriter, user string) {
 	token := rid() + rid()
+	now := time.Now()
 	a.mu.Lock()
-	a.sessions[token] = session{user: user, expires: time.Now().Add(12 * time.Hour)}
+	for k, s := range a.sessions {
+		if now.After(s.expires) {
+			delete(a.sessions, k)
+		}
+	}
+	a.sessions[token] = session{user: user, expires: now.Add(12 * time.Hour)}
 	a.mu.Unlock()
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieName,
@@ -315,6 +321,13 @@ func (a *ap) fl(ip string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
+	if len(a.attempts) > 1024 {
+		for k, v := range a.attempts {
+			if now.Sub(v.since) > 10*time.Minute {
+				delete(a.attempts, k)
+			}
+		}
+	}
 	info := a.attempts[ip]
 	if info == nil || now.Sub(info.since) > 10*time.Minute {
 		info = &attemptInfo{since: now}
@@ -366,10 +379,13 @@ func (a *ap) h1(w http.ResponseWriter, r *http.Request) {
 			rl(w, http.StatusTooManyRequests, "Too many attempts. Try again later.", "")
 			return
 		}
+		r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 		_ = r.ParseForm()
 		user := r.FormValue("username")
 		pass := r.FormValue("password")
-		if !se(user, a.cfg.user) || !se(pass, a.cfg.pass) {
+		userOK := se(user, a.cfg.user)
+		passOK := se(pass, a.cfg.pass)
+		if !userOK || !passOK {
 			a.fl(ip)
 			rl(w, http.StatusUnauthorized, "Invalid username or password.", "")
 			return
@@ -741,37 +757,65 @@ const lh = `<!doctype html>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Sign in</title>
+<title>Console — Sign in</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%236c8cff'/%3E%3Cpath d='M9 10l7 6-7 6M18 22h6' fill='none' stroke='%230a1020' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <style>
-:root{--bg:#0a0c10;--panel:#11141a;--line:#222a35;--text:#e8edf4;--muted:#8b96a8;--accent:#5b9dff;--accent-2:#3d82f0;--bad:#ff5d6c}
+:root{--bg:#070a0f;--panel:#0e131b;--line:rgba(255,255,255,.09);--text:#e9eef6;--muted:#8b98ac;--accent:#6c8cff;--accent-2:#5877f0;--bad:#ff9aa4}
 *{box-sizing:border-box}
 html,body{margin:0;height:100%}
-body{display:grid;place-items:center;background:var(--bg);color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;-webkit-font-smoothing:antialiased}
-.card{width:min(360px,calc(100vw - 32px));background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:30px 26px 26px;box-shadow:0 24px 70px rgba(0,0,0,.55)}
-.logo{width:40px;height:40px;border-radius:11px;background:linear-gradient(135deg,#6aa8ff,#3b6df0);display:grid;place-items:center;font-size:18px;font-weight:700;color:#fff;margin-bottom:16px}
-h1{font-size:19px;margin:0 0 4px;font-weight:600}
-.sub{margin:0 0 20px;color:var(--muted);font-size:13px}
-label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600;margin:12px 0 6px}
-input{width:100%;background:#0c1015;border:1px solid var(--line);border-radius:8px;color:var(--text);padding:10px 11px;font:inherit;outline:none}
-input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(91,157,255,.14)}
-button{width:100%;margin-top:20px;background:var(--accent);border:1px solid var(--accent);border-radius:8px;color:#08101f;font:inherit;font-weight:600;padding:10px 12px;cursor:pointer}
-button:hover{background:var(--accent-2);border-color:var(--accent-2)}
-.err{margin:0 0 12px;padding:9px 11px;border-radius:8px;border:1px solid #6a2d35;background:#251317;color:#ffb3bb;font-size:12px}
+body{
+  display:grid;place-items:center;min-height:100%;
+  background:
+    radial-gradient(900px 560px at 20% -10%,rgba(108,140,255,.14),transparent 60%),
+    radial-gradient(700px 480px at 100% 100%,rgba(53,211,154,.06),transparent 55%),
+    var(--bg);
+  color:var(--text);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,Arial,sans-serif;
+  -webkit-font-smoothing:antialiased;padding:20px;
+}
+.card{
+  width:min(380px,100%);background:rgba(14,19,27,.92);border:1px solid var(--line);border-radius:16px;
+  padding:30px 28px 26px;box-shadow:0 28px 80px rgba(0,0,0,.58),0 1px 0 rgba(255,255,255,.045) inset;
+  backdrop-filter:blur(12px);
+}
+.logo{
+  width:42px;height:42px;border-radius:12px;margin-bottom:18px;display:grid;place-items:center;
+  background:linear-gradient(140deg,#7b98ff,#4d6df0 60%,#4660d6);
+  box-shadow:0 0 0 1px rgba(255,255,255,.12) inset,0 10px 26px rgba(76,105,240,.34);color:#fff;
+}
+.logo svg{width:22px;height:22px;display:block}
+h1{font-size:20px;line-height:1.2;margin:0 0 5px;font-weight:650;letter-spacing:-.01em}
+.sub{margin:0 0 22px;color:var(--muted);font-size:13px}
+.err{margin:0 0 14px;padding:10px 12px;border-radius:10px;border:1px solid #6a2d35;background:#251317;color:var(--bad);font-size:12.5px}
+label{display:block;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:650;margin:14px 0 7px}
+input{
+  width:100%;background:#0a0e14;border:1px solid var(--line);border-radius:10px;color:var(--text);
+  padding:11px 12px;font:inherit;outline:none;transition:border-color .15s,box-shadow .15s,background .15s;
+}
+input:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(108,140,255,.15);background:#0b1017}
+button{
+  width:100%;margin-top:22px;background:linear-gradient(180deg,#7695ff,#5d7df5);border:1px solid rgba(255,255,255,.15);
+  border-radius:10px;color:#071023;font:inherit;font-weight:650;padding:11px 14px;cursor:pointer;
+  box-shadow:0 8px 22px rgba(83,113,240,.24),0 1px 0 rgba(255,255,255,.18) inset;transition:filter .15s,transform .1s;
+}
+button:hover{filter:brightness(1.07)}
+button:active{transform:translateY(1px)}
+.foot{margin-top:18px;text-align:center;font-size:11px;color:#647086}
 </style>
 </head>
 <body>
 <div class="card">
-<div class="logo">D</div>
-<h1>Console</h1>
-<p class="sub">Sign in to manage your live connections</p>
-{{if .Error}}<div class="err">{{.Error}}</div>{{end}}
-<form method="POST" action="/login">
-<label for="username">Username</label>
-<input id="username" name="username" type="text" autocomplete="username" value="{{.User}}" autofocus required>
-<label for="password">Password</label>
-<input id="password" name="password" type="password" autocomplete="current-password" required>
-<button type="submit">Sign in</button>
-</form>
+  <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5.5h16v13H4z"/><path d="M7.5 10l2.5 2-2.5 2M12.5 14h4"/></svg></div>
+  <h1>Console</h1>
+  <p class="sub">Sign in to manage your live connections</p>
+  {{if .Error}}<div class="err">{{.Error}}</div>{{end}}
+  <form method="POST" action="/login">
+    <label for="username">Username</label>
+    <input id="username" name="username" type="text" autocomplete="username" value="{{.User}}" autofocus required>
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" autocomplete="current-password" required>
+    <button type="submit">Sign in</button>
+  </form>
+  <div class="foot">Private session · encrypted transport</div>
 </div>
 </body>
 </html>`

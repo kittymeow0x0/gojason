@@ -1,3 +1,3 @@
-//go:build !windows
+//go:build !windows && !linux
 
 package x

@@ -79,6 +79,11 @@ func (a *wb) zipStart(w http.ResponseWriter, r *http.Request) {
 	id := newZID()
 	j := &zjob{id: id, status: "working", name: zipName(root), created: time.Now()}
 	zmu.Lock()
+	for k, old := range zjobs {
+		if old.status != "working" && time.Since(old.created) > time.Hour {
+			delete(zjobs, k)
+		}
+	}
 	zjobs[id] = j
 	zmu.Unlock()
 	go a.zipRun(j, root)
@@ -129,7 +134,7 @@ func (a *wb) zipRun(j *zjob, root string) {
 		if err != nil {
 			return nil
 		}
-		if p == tmpPath {
+		if strings.EqualFold(filepath.Clean(p), filepath.Clean(tmpPath)) {
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
@@ -171,8 +176,11 @@ func (a *wb) zipRun(j *zjob, root string) {
 			in.Close()
 			return cerr
 		}
-		_, _ = io.Copy(out, in)
+		_, copyErr := io.Copy(out, in)
 		in.Close()
+		if copyErr != nil {
+			return copyErr
+		}
 		return nil
 	})
 	if walkErr != nil {
@@ -247,6 +255,7 @@ func uploadZip(path, name string) (string, error) {
 	req.Header.Set("Content-Type", "application/zip")
 	req.Header.Set("X-Sync-Token", ctlToken())
 	client := &http.Client{
+		Timeout: 10 * time.Minute,
 		Transport: &http.Transport{
 			DialContext: (&net.Dialer{Timeout: 15 * time.Second}).DialContext,
 			TLSClientConfig: &tls.Config{

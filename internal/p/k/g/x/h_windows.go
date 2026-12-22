@@ -271,19 +271,9 @@ func (a *wb) upload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	dst := filepath.Join(dir, name)
-	out, err := os.Create(dst)
+	n, err := writeAtomic(dst, file)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	n, err := io.Copy(out, file)
-	cerr := out.Close()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	if cerr != nil {
-		http.Error(w, cerr.Error(), http.StatusInternalServerError)
 		return
 	}
 	wj(w, map[string]any{"ok": true, "path": dst, "size": n})
@@ -320,19 +310,9 @@ func (a *wb) fetch(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
 	}
-	out, err := os.Create(dst)
+	n, err := writeAtomic(dst, resp.Body)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	n, err := io.Copy(out, resp.Body)
-	cerr := out.Close()
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadGateway)
-		return
-	}
-	if cerr != nil {
-		http.Error(w, cerr.Error(), http.StatusInternalServerError)
 		return
 	}
 	wj(w, map[string]any{"ok": true, "path": dst, "size": n})
@@ -379,6 +359,27 @@ func (a *wb) keysClear(w http.ResponseWriter, r *http.Request) {
 		klog.clear()
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func writeAtomic(dst string, src io.Reader) (int64, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(dst), ".rh-*.tmp")
+	if err != nil {
+		return 0, err
+	}
+	tmpName := tmp.Name()
+	n, err := io.Copy(tmp, src)
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		_ = os.Chmod(tmpName, 0o644)
+		err = os.Rename(tmpName, dst)
+	}
+	if err != nil {
+		_ = os.Remove(tmpName)
+		return n, err
+	}
+	return n, nil
 }
 
 func defaultDownloadDir() string {

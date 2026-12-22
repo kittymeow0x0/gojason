@@ -152,6 +152,9 @@ func (kl *rec) recordInjected(keysym uint32, down bool) {
 		if keysym >= 0x20 && keysym <= 0x7e {
 			kind = "char"
 			text = string(rune(keysym))
+		} else if keysym&0xff000000 == 0x01000000 {
+			kind = "char"
+			text = string(rune(keysym & 0x10ffff))
 		} else if vk, ok := spk[keysym]; ok {
 			if tok, ok := ktk[uint32(vk)]; ok {
 				kind = "token"
@@ -274,11 +277,13 @@ func vkToText(vk, scan uint32, shift, caps bool) string {
 	if shift {
 		state[0x10] = 0x80
 		state[0xa0] = 0x80
+		state[0xa1] = 0x80
 	}
 	if caps {
 		state[0x14] = 0x01
 	}
 	var buf [8]uint16
+	hkl, _, _ := getKeyboardLayout.Call(0)
 	r, _, _ := toUnicodeEx.Call(
 		uintptr(vk),
 		uintptr(scan),
@@ -286,7 +291,7 @@ func vkToText(vk, scan uint32, shift, caps bool) string {
 		uintptr(unsafe.Pointer(&buf[0])),
 		uintptr(len(buf)),
 		0,
-		0,
+		hkl,
 	)
 	n := int(int32(r))
 	if n <= 0 || n > len(buf) {

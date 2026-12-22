@@ -100,6 +100,7 @@ func awrk(base, token string, reg areg, client *http.Client, handler http.Handle
 				break
 			}
 			if cmd == nil {
+				time.Sleep(50 * time.Millisecond)
 				continue
 			}
 			go func(c *acmd) {
@@ -181,7 +182,12 @@ func prs(client *http.Client, base, token, id, reqID string, resp arsp) {
 	r.Body.Close()
 }
 
-func rlc(handler http.Handler, cmd *acmd) arsp {
+func rlc(handler http.Handler, cmd *acmd) (resp arsp) {
+	defer func() {
+		if r := recover(); r != nil {
+			resp = arsp{Status: http.StatusInternalServerError, Body: []byte(fmt.Sprint(r))}
+		}
+	}()
 	path := cmd.Path
 	if path == "" {
 		path = "/"
