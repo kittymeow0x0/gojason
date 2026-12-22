@@ -1,4 +1,4 @@
-//go:build linux
+//go:build linux || darwin
 
 package x
 
@@ -580,11 +580,7 @@ func linuxCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
-	shell := "/bin/sh"
-	if _, err := os.Stat("/bin/bash"); err == nil {
-		shell = "/bin/bash"
-	}
-	proc := exec.CommandContext(ctx, shell, "-c", cmd)
+	proc := exec.CommandContext(ctx, commandShell(), "-c", cmd)
 	out, err := proc.CombinedOutput()
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	if ctx.Err() == context.DeadlineExceeded {
