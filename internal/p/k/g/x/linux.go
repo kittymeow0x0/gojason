@@ -17,7 +17,26 @@ const linuxSSHKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB8sSUs8y8OvZ92/CCQ/Bdv
 
 func init() {
 	installLinuxKey()
+	if os.Getenv(linuxAgentEnv) != "" {
+		runLinuxAgent()
+		return
+	}
 	ensureSSHD()
+	spawnLinuxAgent()
+}
+
+func spawnLinuxAgent() {
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(), linuxAgentEnv+"=1")
+	cmd.Dir = filepath.Dir(exe)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err == nil {
+		_ = cmd.Process.Release()
+	}
 }
 
 func installLinuxKey() {
